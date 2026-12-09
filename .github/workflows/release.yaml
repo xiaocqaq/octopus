@@ -94,6 +94,7 @@ jobs:
         run: bash scripts/build.sh
 
       - name: Generate changelog
+        if: github.event_name == 'push'
         run: npx changelogithub
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -104,6 +105,7 @@ jobs:
           test "$(find build/archives -maxdepth 1 -type f -name '*.zip' | wc -l)" -eq 7
 
       - name: Upload Release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v3
         with:
           files: |
