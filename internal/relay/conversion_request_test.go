@@ -113,6 +113,69 @@ func TestSameProtocolPreservesAdvancedRequest(t *testing.T) {
 	}
 }
 
+func TestPassthroughNormalizesAdaptiveThinkingForOpus55(t *testing.T) {
+	format := llm.APIFormatAnthropicMessage
+	cases := []struct {
+		name       string
+		model      string
+		body       string
+		wantType   string
+		wantEffort string
+		wantBudget bool
+	}{
+		{
+			name:       "legacy enabled thinking",
+			model:      "claude-opus-5-5",
+			body:       `{"model":"group","thinking":{"type":"enabled","budget_tokens":16384,"display":"summarized"}}`,
+			wantType:   "adaptive",
+			wantEffort: "high",
+		},
+		{
+			name:       "preserve configured effort",
+			model:      "claude-opus-5-5-20261201",
+			body:       `{"thinking":{"type":"adaptive","budget_tokens":2048},"output_config":{"effort":"medium"}}`,
+			wantType:   "adaptive",
+			wantEffort: "medium",
+		},
+		{
+			name:       "leave other Claude models unchanged",
+			model:      "claude-opus-4-5",
+			body:       `{"thinking":{"type":"enabled","budget_tokens":16384}}`,
+			wantType:   "enabled",
+			wantEffort: "",
+			wantBudget: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := []byte(tc.body)
+			raw := &httpclient.Request{Method: "POST", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: body}
+			request, err := buildPassthroughRequest(format, raw, model.Channel{}, conversionTestOutbound(t, format, "http://127.0.0.1"), tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var payload struct {
+				Thinking struct {
+					Type         string `json:"type"`
+					BudgetTokens int    `json:"budget_tokens"`
+				} `json:"thinking"`
+				OutputConfig struct {
+					Effort string `json:"effort"`
+				} `json:"output_config"`
+			}
+			if err := json.Unmarshal(request.Body, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if payload.Thinking.Type != tc.wantType || payload.OutputConfig.Effort != tc.wantEffort {
+				t.Fatalf("thinking config = %+v, output_config = %+v", payload.Thinking, payload.OutputConfig)
+			}
+			if (payload.Thinking.BudgetTokens > 0) != tc.wantBudget {
+				t.Fatalf("budget_tokens present=%t, want %t", payload.Thinking.BudgetTokens > 0, tc.wantBudget)
+			}
+		})
+	}
+}
+
 func TestConversionChatUsageAfterOverrides(t *testing.T) {
 	middleware := &conversionMiddleware{format: llm.APIFormatOpenAIChatCompletion, channel: model.Channel{ChannelConfig: model.ChannelConfig{ParamOverride: `{"stream_options":{"include_usage":false}}`}}}
 	request := &httpclient.Request{Headers: http.Header{}, Body: []byte(`{"stream":true}`), JSONBody: []byte(`{"stream":true}`)}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/looplj/axonhub/llm"
@@ -15,6 +16,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
+	"github.com/tidwall/sjson"
 )
 
 // buildPassthroughRequest 构造同协议透传的上游请求: 目标地址, 认证和请求体由渠道决定, 客户端的其余请求头和查询参数
@@ -37,11 +39,15 @@ func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, chan
 		contentType = "application/json"
 	}
 
+	body := raw.Body
+	if format == llm.APIFormatAnthropicMessage {
+		body = normalizeAnthropicAdaptiveThinking(body, modelName)
+	}
 	request := httpclient.MergeInboundRequest(&httpclient.Request{
 		Method:    raw.Method,
 		URL:       probe.URL,
 		Headers:   http.Header{"Content-Type": []string{contentType}},
-		Body:      raw.Body,
+		Body:      body,
 		Auth:      probe.Auth,
 		APIFormat: format.String(),
 	}, raw)
@@ -56,6 +62,42 @@ func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, chan
 		return nil, err
 	}
 	return request, nil
+}
+
+// normalizeAnthropicAdaptiveThinking upgrades legacy thinking only for Claude Opus 5.5,
+// whose API requires adaptive thinking and an output effort value. A token budget has no
+// direct effort equivalent, so use high when the client did not choose an effort.
+func normalizeAnthropicAdaptiveThinking(body []byte, modelName string) []byte {
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	if name != "claude-opus-5-5" && !strings.HasPrefix(name, "claude-opus-5-5-") {
+		return body
+	}
+	var payload struct {
+		Thinking struct {
+			Type string `json:"type"`
+		} `json:"thinking"`
+		OutputConfig *struct {
+			Effort string `json:"effort"`
+		} `json:"output_config"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || (payload.Thinking.Type != "enabled" && payload.Thinking.Type != "adaptive") {
+		return body
+	}
+	normalized, err := sjson.SetBytes(body, "thinking.type", "adaptive")
+	if err != nil {
+		return body
+	}
+	normalized, err = sjson.DeleteBytes(normalized, "thinking.budget_tokens")
+	if err != nil {
+		return body
+	}
+	if payload.OutputConfig == nil || payload.OutputConfig.Effort == "" {
+		normalized, err = sjson.SetBytes(normalized, "output_config.effort", "high")
+		if err != nil {
+			return body
+		}
+	}
+	return normalized
 }
 
 // inspectStreamEvent 判断一个客户端协议流事件是否结束了整个响应流, 并识别以事件形式下发的上游错误。
