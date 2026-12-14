@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
@@ -13,14 +14,24 @@ import (
 	"github.com/looplj/axonhub/llm/transformer"
 )
 
-// probePrompt 是测活请求的提示词。走最小代价路径: 让上游尽快产生首个有效响应即可,
-// 不追求内容, 故给出的是一句必然立即作答的短指令。
-const probePrompt = "hi"
+// probePrompts 轮换几条日常短请求, 确认模型能处理常见指令而不只响应问候。
+var probePrompts = [...]string{
+	"用一句话介绍你自己。",
+	"把“收到，我会尽快处理”翻译成英文。",
+	"用三点列出今天的待办事项。",
+	"简单解释一下什么是 API。",
+}
+
+var probePromptIndex atomic.Uint64
+
+func nextProbePrompt() string {
+	return probePrompts[(probePromptIndex.Add(1)-1)%uint64(len(probePrompts))]
+}
 
 // probeMaxTokens 限制测活响应长度, 把一次测活的成本压到最低。
 // 给一个小而上限而不设为 1: 上限过小会让部分推理模型直接报参数错误,
 // 那验的就不是通道可用性而是本地参数合法性了。
-const probeMaxTokens = 16
+const probeMaxTokens = 32
 
 // probeConcurrency 是一键测活的并发上限。测活要打真实上游, 全部成员一次性并发会同时占用多条连接,
 // 既可能触发上游的并发限制, 也会让所有成员在同一瞬间争用同一份配额; 4 条并发足以把等待时间压到可接受。
@@ -102,7 +113,7 @@ func ProbeItem(ctx context.Context, groupID, itemID int, streaming bool) (ProbeR
 		return recordProbe(group, itemID, false, err.Error(), 0), nil
 	}
 
-	request, err := buildProbeRequest(ctx, outbound, channel, channelModel.Name, probePrompt, probeMaxTokens, streaming)
+	request, err := buildProbeRequest(ctx, outbound, channel, channelModel.Name, nextProbePrompt(), probeMaxTokens, streaming)
 	if err != nil {
 		return recordProbe(group, itemID, false, err.Error(), 0), nil
 	}
@@ -191,7 +202,7 @@ func probeChannelIDsOf(group model.Group, targets []int) []int {
 // buildProbeRequest 构造一次测活的上游请求。地址与认证取自出站转换器对占位请求的转换结果,
 // 与 buildPassthroughRequest 同源, 使测活与转发的地址拼接规则不会分歧; 请求体由本函数自己造, 不依赖客户端请求。
 //
-// prompt 与 maxTokens 由调用方给定: 普通测活只要"上游尽快出声", 给 probePrompt/probeMaxTokens;
+// prompt 与 maxTokens 由调用方给定: 普通测活使用轮换日常提示和 probeMaxTokens;
 // 智商探针要模型完整作答, 给题面与 iqProbeMaxTokens。把这两项参数化而不是让本函数分辨测活类型,
 // 是因为"发什么话"属于调用方的意图, 不属于地址与认证的拼接规则。
 func buildProbeRequest(ctx context.Context, outbound transformer.Outbound, channel model.Channel, modelName string, prompt string, maxTokens int64, streaming bool) (*httpclient.Request, error) {
@@ -307,7 +318,7 @@ func ProbeChannelGrant(ctx context.Context, grantID int, streaming bool) ProbeRe
 	if err != nil {
 		return ProbeResult{ItemID: grantID, Message: err.Error(), ProbedAt: time.Now().UnixMilli()}
 	}
-	request, err := buildProbeRequest(ctx, outbound, channel, channelModel.Name, probePrompt, probeMaxTokens, streaming)
+	request, err := buildProbeRequest(ctx, outbound, channel, channelModel.Name, nextProbePrompt(), probeMaxTokens, streaming)
 	if err != nil {
 		return ProbeResult{ItemID: grantID, Message: err.Error(), ProbedAt: time.Now().UnixMilli()}
 	}

@@ -34,6 +34,33 @@ func TestConversionServerReferences(t *testing.T) {
 	}
 }
 
+func TestFallbackNoneReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name   string
+		format llm.APIFormat
+		body   string
+		want   string
+	}{
+		{"chat none", llm.APIFormatOpenAIChatCompletion, `{"reasoning_effort":"none"}`, `{"reasoning_effort":"low"}`},
+		{"responses none", llm.APIFormatOpenAIResponse, `{"reasoning":{"effort":"none"}}`, `{"reasoning":{"effort":"low"}}`},
+		{"anthropic none", llm.APIFormatAnthropicMessage, `{"output_config":{"effort":"none"}}`, `{"output_config":{"effort":"low"}}`},
+		{"preserve low", llm.APIFormatOpenAIChatCompletion, `{"reasoning_effort":"low"}`, `{"reasoning_effort":"low"}`},
+		{"preserve high", llm.APIFormatOpenAIResponse, `{"reasoning":{"effort":"high"}}`, `{"reasoning":{"effort":"high"}}`},
+		{"missing effort", llm.APIFormatAnthropicMessage, `{"model":"test"}`, `{"model":"test"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := fallbackNoneReasoningEffort([]byte(tc.body), tc.format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("body = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestConversionClientErrorClassification(t *testing.T) {
 	if conversionClientError(errors.New("network failure")) != nil {
 		t.Fatal("network error classified as client error")

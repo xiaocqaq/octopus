@@ -74,6 +74,13 @@ func Forward(format llm.APIFormat) gin.HandlerFunc {
 			return
 		}
 
+		// 先改原始字段，避免入站转换器忽略或拒绝 none，导致透传与转换行为不一致。
+		raw.Body, err = fallbackNoneReasoningEffort(raw.Body, format)
+		if err != nil {
+			rejectRequest(c, inbound, err)
+			return
+		}
+
 		// 登记进程内请求状态, 返回的记录是后续全部状态写入和前端可视化推送的入口。
 		// 入站转换器统一解析各协议的思考等级; 解析失败仍由原有转发流程处理请求。
 		reasoningEffort := ""

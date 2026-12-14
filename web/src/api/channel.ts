@@ -170,7 +170,7 @@ export function useAssignChannelModels() {
 
 export function useProbeChannelModels() {
     return useMutation({
-        mutationFn: ({ channelId, modelNames, keyName, streaming = false }: {
+        mutationFn: ({ channelId, modelNames, keyName, streaming = true }: {
             channelId: number;
             modelNames: string[];
             keyName?: string;

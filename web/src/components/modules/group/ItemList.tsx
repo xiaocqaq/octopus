@@ -81,7 +81,6 @@ function MemberItem({
     layoutScope?: string;
     dnd: MemberItemDnd;
 }) {
-    const t = useTranslations('group');
     // 结论与徽标同源: 后端把测活和糖果测试都落在同一个成员槽位上, 所以两颗灯读同一个 probe,
     // 区别只在要不要看它的 .iq。
     const tCard = useTranslations('group.card');
@@ -141,7 +140,7 @@ function MemberItem({
                     <Icon aria-hidden="true" className={iconClassName} width={18} height={18} />
                 </span>
 
-                <div className="flex flex-col min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <span className={cn(
@@ -155,49 +154,39 @@ function MemberItem({
                             {member.name}
                         </TooltipContent>
                     </Tooltip>
-                    <span className="text-[10px] text-muted-foreground truncate leading-tight">
-                        {member.key_name ? `${member.channel_name} · ${member.key_name}` : member.channel_name}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-1">
+                        <span className="min-w-0 flex-1 truncate text-[10px] leading-tight text-muted-foreground">
+                            {member.key_name ? `${member.channel_name} · ${member.key_name}` : member.channel_name}
+                        </span>
+                        {group && <MemberStatus group={group} itemId={member.item_id} now={now} active={isActive} activeClassName="p-1" showProbe={false} />}
+                        {onProbe && member.item_id !== undefined && (
+                            <ResultIconButton
+                                icon={HeartPulse}
+                                tone={!probe ? 'idle' : probe.ok ? 'ok' : 'bad'}
+                                tip={probe ? describeProbe(probe, tCard) : tCard('probeNotYet')}
+                                label={tCard('probe')}
+                                pending={probing}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onProbe(member.item_id as number);
+                                }}
+                            />
+                        )}
+                        {onProbeIQ && member.item_id !== undefined && (
+                            <ResultIconButton
+                                icon={Candy}
+                                tone={!iq ? 'idle' : iq.correct ? 'ok' : 'dumb'}
+                                tip={iq ? describeIQ({ correct: iq.correct, answer: iq.answer }, tCard) : tCard('iqNotYet')}
+                                label={tCard('probeIQ')}
+                                pending={probingIQ}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onProbeIQ(member.item_id as number);
+                                }}
+                            />
+                        )}
+                    </div>
                 </div>
-
-                {/* showProbe={false}: 这一行右侧自己带着会变色的心跳按钮, 结论已经在颜色里了。
-                    再挂一枚体检徽标就是同一行两颗心说同一件事, 还多占一份宽度。 */}
-                {group && <MemberStatus group={group} itemId={member.item_id} now={now} active={isActive} activeClassName="p-1" showProbe={false} />}
-
-                {/* 两颗结论灯只在成员已落库(item_id 存在)且调用方愿意接收时出现:
-                    编辑器里还没提交的新成员没有主键, 后端无从探测。
-                    各管一件事: 心跳问"这条通道此刻通不通", 糖果问"它是不是变笨了"。
-                    结论只在颜色里(绿=通过/正常, 玫红=没答上话, 琥珀=答错降智, 灰=还没测过),
-                    耗时、上游报错正文、模型答了几 —— 全部只在悬停提示里, 不占这一行的正文位置。 */}
-                {onProbe && member.item_id !== undefined && (
-                    <ResultIconButton
-                        icon={HeartPulse}
-                        tone={!probe ? 'idle' : probe.ok ? 'ok' : 'bad'}
-                        tip={probe ? describeProbe(probe, tCard) : tCard('probeNotYet')}
-                        label={tCard('probe')}
-                        pending={probing}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onProbe(member.item_id as number);
-                        }}
-                    />
-                )}
-
-                {/* 糖果测试与心跳分成两个独立的 pending: 共用一颗会让人以为"测活还没回来",
-                    其实两条请求各跑各的, 一个转圈时另一个照样能点。 */}
-                {onProbeIQ && member.item_id !== undefined && (
-                    <ResultIconButton
-                        icon={Candy}
-                        tone={!iq ? 'idle' : iq.correct ? 'ok' : 'dumb'}
-                        tip={iq ? describeIQ({ correct: iq.correct, answer: iq.answer }, tCard) : tCard('iqNotYet')}
-                        label={tCard('probeIQ')}
-                        pending={probingIQ}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onProbeIQ(member.item_id as number);
-                        }}
-                    />
-                )}
 
                 {!group && (
                     <>

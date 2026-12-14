@@ -7,6 +7,16 @@ import (
 	"github.com/bestruirui/octopus/internal/model"
 )
 
+func TestNextProbePromptRotatesDailyRequests(t *testing.T) {
+	got := make(map[string]bool, len(probePrompts))
+	for range probePrompts {
+		got[nextProbePrompt()] = true
+	}
+	if len(got) != len(probePrompts) {
+		t.Fatalf("probe prompts did not cover the built-in daily requests: got %v", got)
+	}
+}
+
 // routeScore 加锁读取指定成员当前的有效健康分(基础分 + 有效期内的测活加权), 供断言使用。
 // 断言用有效分而非 route.Scores: 选路与界面消费的都是有效分, 测活加权是现算的, 不落那张表。
 func routeScore(itemID int) int {

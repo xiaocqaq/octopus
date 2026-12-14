@@ -8,6 +8,7 @@ import { useGroupList } from '@/api/group';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { IconButton } from '@/components/common/IconButton';
 import { useModelProbe } from './probe';
 import { addModelGrantKeys, grantKey, type ChannelFormState } from './state';
@@ -492,7 +493,12 @@ export function FormGrants({ state, setState, channelId, ensureSaved }: {
                                             return next;
                                         })} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
                                             <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                                            <span className="truncate text-sm">{modelName}</span>
+                                            <Tooltip>
+                                                <TooltipTrigger asChild>
+                                                    <span className="min-w-0 truncate text-sm">{modelName}</span>
+                                                </TooltipTrigger>
+                                                <TooltipContent key={modelName} side="top" sideOffset={8}>{modelName}</TooltipContent>
+                                            </Tooltip>
                                             {isAllKeys && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{granted}/{keyNames.length}</span>}
                                         </button>
                                         <IconButton
@@ -532,7 +538,12 @@ export function FormGrants({ state, setState, channelId, ensureSaved }: {
                                         return next;
                                     })} className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
                                         <ChevronRight className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-90' : ''}`} />
-                                        <span className="text-sm truncate">{modelName}</span>
+                                        <Tooltip>
+                                            <TooltipTrigger asChild>
+                                                <span className="min-w-0 truncate text-sm">{modelName}</span>
+                                            </TooltipTrigger>
+                                            <TooltipContent key={modelName} side="top" sideOffset={8}>{modelName}</TooltipContent>
+                                        </Tooltip>
                                         {isAllKeys && <span className="text-xs text-muted-foreground tabular-nums shrink-0">{granted}/{keyNames.length}</span>}
                                     </button>
                                     <ThemeSelect className="w-40 shrink-0" value={targetGroupValue(modelName)} onChange={(value) => changeModelGroup(modelName, value)} ariaLabel={t('modelGroupFor', { model: modelName })} options={[{ value: '', label: t('modelGroupUnmatched') }, ...groups.map((group) => ({ value: String(group.id), label: group.name })), { value: '0', label: t('modelGroupNone') }]} />

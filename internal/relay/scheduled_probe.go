@@ -198,7 +198,7 @@ func probeScheduledCredit(credit op.ScheduledProbeCredit, asksIQ bool) ProbeResu
 			return ProbeScheduledIQGrant(context.Background(), credit.GrantID, question.ID)
 		}
 	}
-	return ProbeScheduledGrant(context.Background(), credit.GrantID, false)
+	return ProbeScheduledGrant(context.Background(), credit.GrantID, true)
 }
 
 // ProbeScheduledIQGrant 出一道智商题, 并把结论当作一次定时测活的结论落地。
@@ -426,7 +426,7 @@ func ProbeScheduledNow(ctx context.Context, probe model.ScheduledProbe) ([]Probe
 		channelIDs[index] = credit.Target.ChannelID
 	}
 	return probeByChannel(channelIDs, func(index int) ProbeResult {
-		return ProbeScheduledGrant(ctx, credits[index].GrantID, false)
+		return ProbeScheduledGrant(ctx, credits[index].GrantID, true)
 	}), nil
 }
 
@@ -434,7 +434,7 @@ func ProbeScheduledNow(ctx context.Context, probe model.ScheduledProbe) ([]Probe
 // 与按任务触发分开: 那一行代表的就是这一条凭据, 点它却把整批都测一遍,
 // 既多打了上游, 也让"我点的是这一行"这个意图落空。
 func ProbeGrantNow(ctx context.Context, grantID int) ProbeResult {
-	return ProbeScheduledGrant(ctx, grantID, false)
+	return ProbeScheduledGrant(ctx, grantID, true)
 }
 
 // ProbeIQGrantNow 立即对单条渠道凭据出一道智商题, 供界面上那一行末尾的糖果按钮使用。

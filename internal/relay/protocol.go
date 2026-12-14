@@ -16,6 +16,7 @@ import (
 	"github.com/looplj/axonhub/llm/transformer/anthropic"
 	"github.com/looplj/axonhub/llm/transformer/openai"
 	"github.com/looplj/axonhub/llm/transformer/openai/responses"
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -62,6 +63,22 @@ func buildPassthroughRequest(format llm.APIFormat, raw *httpclient.Request, chan
 		return nil, err
 	}
 	return request, nil
+}
+
+// fallbackNoneReasoningEffort normalizes unsupported client-side "none" effort
+// to low using the field shape of the inbound protocol.
+func fallbackNoneReasoningEffort(body []byte, format llm.APIFormat) ([]byte, error) {
+	path := "reasoning_effort"
+	switch format {
+	case llm.APIFormatOpenAIResponse:
+		path = "reasoning.effort"
+	case llm.APIFormatAnthropicMessage:
+		path = "output_config.effort"
+	}
+	if gjson.GetBytes(body, path).String() != "none" {
+		return body, nil
+	}
+	return sjson.SetBytes(body, path, "low")
 }
 
 // normalizeAnthropicAdaptiveThinking upgrades legacy thinking only for Claude Opus 5.5,
