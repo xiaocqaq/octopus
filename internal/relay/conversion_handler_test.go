@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -56,25 +57,21 @@ func TestConversionForward(t *testing.T) {
 		{"stream_failed", llm.APIFormatAnthropicMessage, model.ProtocolOpenAIResponse, llm.APIFormatOpenAIResponse, true, nil,
 			strings.ReplaceAll(strings.ReplaceAll(conversionTestStream(llm.APIFormatOpenAIResponse, false, true), "response.completed", "response.failed"), `"status":"completed"`, `"status":"failed"`), 200, 1, true},
 		{"nonstream_length", llm.APIFormatOpenAIChatCompletion, model.ProtocolOpenAIResponse, llm.APIFormatOpenAIResponse, false, nil,
-			strings.ReplaceAll(string(conversionTestJSON(conversionTestResponse(llm.APIFormatOpenAIResponse, false))), `"status":"completed"`, `"status":"incomplete"`), 200, 1, false},
+			strings.ReplaceAll(conversionTestStream(llm.APIFormatOpenAIResponse, false, true), `"status":"completed"`, `"status":"incomplete"`), 200, 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
-				if tc.stream {
-					w.Header().Set("Content-Type", "text/event-stream")
-				} else {
-					w.Header().Set("Content-Type", "application/json")
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["stream"] != true {
+					t.Errorf("upstream request must force stream=true: %v", payload)
 				}
+				w.Header().Set("Content-Type", "text/event-stream")
 				wire := tc.wire
 				if wire == "" {
-					if tc.stream {
-						wire = conversionTestStream(tc.targetFormat, false, true)
-					} else {
-						wire = string(conversionTestJSON(conversionTestResponse(tc.targetFormat, false)))
-					}
+					wire = conversionTestStream(tc.targetFormat, false, true)
 				}
 				_, _ = w.Write([]byte(wire))
 			}))

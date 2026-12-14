@@ -516,10 +516,10 @@ export const GroupCard = memo(function GroupCard({ group, now }: { group: Group;
                 aria-expanded={isTouchDevice ? expanded : undefined}
             >
                 <div className="relative flex-1 mr-0.5 min-w-0 group/title">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-start gap-1.5">
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <h3 className="text-lg font-bold truncate">{group.name}</h3>
+                                <h3 className="min-w-0 flex-1 text-lg font-bold whitespace-normal break-words">{group.name}</h3>
                             </TooltipTrigger>
                             <TooltipContent key={group.name} side="top" sideOffset={10} align="center">
                                 {group.name}

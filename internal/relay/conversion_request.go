@@ -88,6 +88,8 @@ func (m *conversionMiddleware) OnInboundLlmRequest(_ context.Context, request *l
 			return nil, err
 		}
 	}
+	streaming := true
+	request.Stream = &streaming
 	return request, nil
 }
 

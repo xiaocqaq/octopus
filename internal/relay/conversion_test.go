@@ -214,37 +214,41 @@ func conversionTestRunWire(t *testing.T, source, target llm.APIFormat, req conve
 	streaming, _ := req["stream"].(bool)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sent, _ = io.ReadAll(r.Body)
-		if streaming {
-			include := true
-			if honorUsage && target == llm.APIFormatOpenAIChatCompletion {
-				var p struct {
-					Options struct {
-						Usage bool `json:"include_usage"`
-					} `json:"stream_options"`
-				}
-				json.Unmarshal(sent, &p)
-				include = p.Options.Usage
+		var payload conversionTestMap
+		if err := json.Unmarshal(sent, &payload); err != nil {
+			t.Errorf("invalid upstream request: %v", err)
+		} else if payload["stream"] != true {
+			t.Errorf("upstream request must force stream=true: %s", sent)
+		}
+		include := true
+		if honorUsage && target == llm.APIFormatOpenAIChatCompletion {
+			var p struct {
+				Options struct {
+					Usage bool `json:"include_usage"`
+				} `json:"stream_options"`
 			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			if wire != "" {
-				io.WriteString(w, wire)
-			} else {
-				io.WriteString(w, conversionTestStream(target, tool, include))
-			}
+			json.Unmarshal(sent, &p)
+			include = p.Options.Usage
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if wire != "" {
+			io.WriteString(w, wire)
 		} else {
-			w.Header().Set("Content-Type", "application/json")
-			if wire != "" {
-				io.WriteString(w, wire)
-			} else {
-				w.Write(conversionTestJSON(conversionTestResponse(target, tool)))
-			}
+			io.WriteString(w, conversionTestStream(target, tool, include))
 		}
 	}))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw := &httpclient.Request{Method: "POST", Headers: http.Header{"Content-Type": []string{"application/json"}}, Body: conversionTestJSON(req)}
-	result, err := sendConverted(ctx, source, raw, model.Channel{}, conversionTestOutbound(t, target, server.URL), streaming)
+	outbound := conversionTestOutbound(t, target, server.URL)
+	var result *upstreamResponse
+	var err error
+	if source == target {
+		result, err = sendPassthrough(ctx, source, raw, model.Channel{}, outbound, streaming, "conversionTest-model")
+	} else {
+		result, err = sendConverted(ctx, source, raw, model.Channel{}, outbound, streaming)
+	}
 	if err != nil {
 		if result != nil {
 			return nil, result.usage, sent, err
@@ -339,6 +343,42 @@ func TestConversionMatrix(t *testing.T) {
 		}
 	}
 }
+
+func TestConversionNonStreamingMatrix(t *testing.T) {
+	for _, src := range conversionTestFormats {
+		for _, dst := range conversionTestFormats {
+			for _, omitted := range []bool{false, true} {
+				for _, tool := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s_to_%s/stream_false_omitted_%t/tool_%t", conversionTestName(src), conversionTestName(dst), omitted, tool), func(t *testing.T) {
+						req := conversionTestRequest(src, false, tool)
+						if omitted {
+							delete(req, "stream")
+						}
+						body, usage, sent, err := conversionTestRun(t, src, dst, req, tool, false)
+						if err != nil {
+							t.Fatal(err)
+						}
+						parsed, err := conversionTestOutbound(t, src, "http://127.0.0.1").TransformResponse(context.Background(), &httpclient.Response{StatusCode: 200, Headers: http.Header{}, Body: body})
+						if err != nil || len(parsed.Choices) == 0 {
+							t.Fatalf("non-stream response parse failed: err=%v body=%s", err, body)
+						}
+						msg := parsed.Choices[0].Message
+						if tool {
+							if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_new" || msg.ToolCalls[0].Function.Name != "weather" || !strings.Contains(msg.ToolCalls[0].Function.Arguments, "Paris") {
+								t.Fatalf("tool response lost: %s", body)
+							}
+						} else if !strings.Contains(string(body), "Hello back") {
+							t.Fatalf("text response lost: %s", body)
+						}
+						if usage == nil || usage.PromptTokens != 12 || usage.CompletionTokens != 4 {
+							t.Fatalf("usage lost: %+v sent=%s", usage, sent)
+						}
+					})
+				}
+			}
+		}
+	}
+}
 func TestConversionChatUsageNegotiation(t *testing.T) {
 	for _, src := range []llm.APIFormat{llm.APIFormatOpenAIResponse, llm.APIFormatAnthropicMessage} {
 		t.Run(conversionTestName(src), func(t *testing.T) {
@@ -425,10 +465,11 @@ func TestConversionResponsesFailedStream(t *testing.T) {
 func TestConversionResponsesMaxTokens(t *testing.T) {
 	for _, src := range []llm.APIFormat{llm.APIFormatOpenAIChatCompletion, llm.APIFormatAnthropicMessage} {
 		t.Run(conversionTestName(src), func(t *testing.T) {
-			resp := conversionTestResponse(llm.APIFormatOpenAIResponse, false)
-			resp["status"] = "incomplete"
-			resp["incomplete_details"] = conversionTestMap{"reason": "max_output_tokens"}
-			body, _, _, err := conversionTestRunWire(t, src, llm.APIFormatOpenAIResponse, conversionTestRequest(src, false, false), false, false, string(conversionTestJSON(resp)))
+			wire := conversionTestStream(llm.APIFormatOpenAIResponse, false, true)
+			wire = strings.ReplaceAll(wire, "response.completed", "response.incomplete")
+			wire = strings.ReplaceAll(wire, "\"status\":\"completed\"", "\"status\":\"incomplete\"")
+			wire = strings.Replace(wire, "\"status\":\"incomplete\"", "\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}", 1)
+			body, _, _, err := conversionTestRunWire(t, src, llm.APIFormatOpenAIResponse, conversionTestRequest(src, false, false), false, false, wire)
 			t.Logf("response=%s err=%v", body, err)
 			if err != nil {
 				t.Errorf("valid token-limited partial response discarded: %v", err)

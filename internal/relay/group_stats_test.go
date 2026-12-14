@@ -48,8 +48,8 @@ func TestForwardGroupStatsNotDuplicated(t *testing.T) {
 	t.Cleanup(Clear)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(conversionTestJSON(conversionTestResponse(llm.APIFormatOpenAIChatCompletion, false)))
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(conversionTestStream(llm.APIFormatOpenAIChatCompletion, false, true)))
 	}))
 	defer server.Close()
 

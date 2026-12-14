@@ -1,6 +1,41 @@
 package relay
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/bestruirui/octopus/internal/model"
+	"github.com/looplj/axonhub/llm"
+)
+
+func TestRunProbeBodyAggregatesForcedUpstreamStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["stream"] != true {
+			t.Errorf("upstream request must force stream=true: %v", payload)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Write([]byte(strings.ReplaceAll(strings.ReplaceAll(conversionTestStream(llm.APIFormatOpenAIChatCompletion, false, true), "Hello ", "答案是 "), "back", "21")))
+	}))
+	defer server.Close()
+	outbound := conversionTestOutbound(t, llm.APIFormatOpenAIChatCompletion, server.URL)
+	channel := model.Channel{ChannelConfig: model.ChannelConfig{BaseURL: server.URL}}
+	request, err := buildProbeRequest(context.Background(), outbound, channel, "model", "answer", 32, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := runProbeBody(context.Background(), outbound, channel, "model", request, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer, ok := parseIQAnswer(body); !ok || answer != "21" {
+		t.Fatalf("forced SSE body was not aggregated: ok=%v answer=%q body=%s", ok, answer, body)
+	}
+}
 
 // TestParseIQAnswer 覆盖"从模型回答里取出它表态的数字"这条链路的各种形态。
 // 判分口径是精确匹配, 因此提取环节的每一次偏差都会直接变成一次误判 —— 这些用例守的就是这条口径。

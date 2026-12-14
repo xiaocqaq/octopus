@@ -131,12 +131,7 @@ func TestConvertedLengthTermination(t *testing.T) {
 			}
 			for _, streaming := range []bool{false, true} {
 				t.Run(conversionTestName(source)+"_to_"+conversionTestName(target)+map[bool]string{false: "/json", true: "/stream"}[streaming], func(t *testing.T) {
-					var wire string
-					if streaming {
-						wire = conversionTestStream(target, false, true)
-					} else {
-						wire = string(conversionTestJSON(conversionTestResponse(target, false)))
-					}
+					wire := conversionTestStream(target, false, true)
 					switch target {
 					case llm.APIFormatOpenAIChatCompletion:
 						wire = strings.ReplaceAll(wire, `"finish_reason":"stop"`, `"finish_reason":"length"`)

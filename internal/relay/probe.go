@@ -230,14 +230,13 @@ func runProbe(ctx context.Context, outbound transformer.Outbound, channel model.
 	return probeConverted(ctx, outbound, channel, request, streaming)
 }
 
-// runProbeBody 与 runProbe 走同两条发送路径, 但把非流式响应的正文带回来。
+// runProbeBody 与 runProbe 走同两条发送路径, 但把完整响应正文带回来。
 //
 // 存在的理由: runProbe 及它的两条实现只回答"通不通", 流式下更是拿到首事件就关流,
 // 正文从不流过手边。智商探针必须读到模型说的话才能判分, 于是需要一条"读完整正文"的路径。
 //
-// 只做非流式: 流式下要拼齐整个事件流才能得到完整回答, 而探针用非流式一次拿全更简单可靠 ——
-// 定时测活本来就是非流式(见 runScheduledProbe), 这条限制不牺牲任何现有能力。
-// streaming 为真时返回 nil 正文, 调用方据此把结论记为"未问出答案"而不是判错。
+// 上游现统一使用流式请求; 普通测活只检查首个事件, IQ 探针则把事件流聚合为完整正文判分。
+// streaming 为真时仍只检查首事件并返回 nil 正文, 调用方据此将结论记为"未问出答案"而不是判错。
 func runProbeBody(ctx context.Context, outbound transformer.Outbound, channel model.Channel, modelName string, request *httpclient.Request, passthrough, streaming bool) ([]byte, error) {
 	if streaming {
 		return nil, runProbe(ctx, outbound, channel, modelName, request, passthrough, streaming)

@@ -67,57 +67,111 @@ func sendPassthrough(ctx context.Context, format llm.APIFormat, raw *httpclient.
 	if err != nil {
 		return nil, err
 	}
+	request.Body, err = setStreamingRequestBody(request.Body, format)
+	if err != nil {
+		return nil, err
+	}
+	if len(request.JSONBody) > 0 {
+		request.JSONBody = slices.Clone(request.Body)
+	}
 	httpClient, closeIdle, err := resolveUpstreamClient(channel)
 	if err != nil {
 		return nil, err
 	}
-	if streaming {
-		// 流式响应返回后仍在读上游连接, 归还入口随响应交给消费方; 取不到响应时就地归还。
-		result, err := sendPassthroughStream(ctx, format, request, httpClient)
-		if err != nil {
-			if closeIdle != nil {
-				closeIdle()
-			}
-			return nil, err
-		}
-		result.closeIdle = closeIdle
-		return result, nil
-	}
-	// 非流式响应在 Do 返回时正文已读完, 连接可以立即归还。
-	if closeIdle != nil {
-		defer closeIdle()
-	}
-
-	response, err := httpclient.NewHttpClientWithClient(httpClient).Do(ctx, request)
+	// 所有上游请求统一走 SSE; 非流式客户端由本函数收齐终态后聚合回原协议 JSON。
+	result, err := sendPassthroughStream(ctx, format, request, httpClient)
 	if err != nil {
-		var failure *httpclient.Error
-		if errors.As(err, &failure) && len(failure.Body) > 0 {
-			return nil, fmt.Errorf("%w: %s", err, failure.Body)
+		if closeIdle != nil {
+			closeIdle()
 		}
 		return nil, err
 	}
-	// 同协议下响应可原样回给客户端, 仍需解析一次以取得用量并识别以 200 下发的失败终态。
-	if format == llm.APIFormatOpenAIResponse {
-		var original responses.Response
-		if err := json.Unmarshal(response.Body, &original); err != nil {
-			return nil, err
-		}
-		if err := validateResponsesOutcome(&original); err != nil {
-			partial := &upstreamResponse{}
-			if original.Usage != nil {
-				partial.usage = original.Usage.ToUsage()
-			}
-			return partial, err
-		}
+	if streaming {
+		result.closeIdle = closeIdle
+		return result, nil
 	}
+	if closeIdle != nil {
+		defer closeIdle()
+	}
+	chunks, err := collectStreamChunks(format, result.first, result.last, result.events)
+	if err != nil {
+		return &upstreamResponse{}, err
+	}
+	body, _, err := outbound.AggregateStreamChunks(ctx, request, chunks)
+	if err != nil {
+		return nil, err
+	}
+	headers := result.header.Clone()
+	if headers == nil {
+		headers = make(http.Header)
+	}
+	// 聚合后的正文不是上游原始 SSE 字节流, 清理可能过期的传输元数据。
+	headers.Del("Content-Length")
+	headers.Del("Content-Encoding")
+	headers.Del("Transfer-Encoding")
+	response := &httpclient.Response{StatusCode: http.StatusOK, Headers: headers, Body: body}
+	response.Headers.Set("Content-Type", "application/json")
 	parsed, err := outbound.TransformResponse(ctx, response)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s", err, response.Body)
+		return nil, fmt.Errorf("%w: %s", err, body)
 	}
 	if err := validateResponse(format, parsed); err != nil {
-		return nil, fmt.Errorf("%w: %s", err, response.Body)
+		return nil, fmt.Errorf("%w: %s", err, body)
 	}
-	return &upstreamResponse{body: slices.Clone(response.Body), header: response.Headers.Clone(), usage: parsed.Usage}, nil
+	return &upstreamResponse{body: body, header: response.Headers.Clone(), usage: parsed.Usage}, nil
+}
+
+func setStreamingRequestBody(body []byte, format llm.APIFormat) ([]byte, error) {
+	updated, err := sjson.SetBytes(body, "stream", true)
+	if err != nil {
+		return nil, err
+	}
+	if format == llm.APIFormatOpenAIChatCompletion {
+		return sjson.SetBytes(updated, "stream_options.include_usage", true)
+	}
+	return updated, nil
+}
+
+func collectStreamChunks(format llm.APIFormat, first *httpclient.StreamEvent, firstIsTerminal bool, rest streams.Stream[*httpclient.StreamEvent]) ([]*httpclient.StreamEvent, error) {
+	chunks := make([]*httpclient.StreamEvent, 0, 8)
+	terminal := false
+	appendEvent := func(event *httpclient.StreamEvent) error {
+		if event == nil || len(event.Data) == 0 {
+			return nil
+		}
+		last, err := inspectStreamEvent(format, event)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, event.Data)
+		}
+		chunks = append(chunks, event)
+		terminal = terminal || last
+		return nil
+	}
+	if err := appendEvent(first); err != nil {
+		if rest != nil {
+			_ = rest.Close()
+		}
+		return nil, err
+	}
+	terminal = terminal || firstIsTerminal
+	for !terminal && rest != nil && rest.Next() {
+		if err := appendEvent(rest.Current()); err != nil {
+			_ = rest.Close()
+			return nil, err
+		}
+	}
+	if rest != nil {
+		defer rest.Close()
+		if !terminal {
+			if err := rest.Err(); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !terminal {
+		return nil, llm.ErrStreamIncomplete
+	}
+	return chunks, nil
 }
 
 // sendPassthroughStream 发起同协议流式请求; 空启动事件暂存到输出开始或成功结束, 期间失败仍可重试。
@@ -378,7 +432,7 @@ func (m *conversionMiddleware) OnOutboundLlmResponse(_ context.Context, response
 	return response, nil
 }
 
-// sendConverted 经 axonhub pipeline 把客户端请求转换成渠道协议后请求上游, 响应再转换回客户端协议。
+// sendConverted 经 axonhub pipeline 把客户端请求转换成渠道协议后以流式请求上游, 再按客户端模式转发或聚合。
 func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Request, channel model.Channel, outbound transformer.Outbound, streaming bool) (*upstreamResponse, error) {
 	if err := validateConversionReferences(format, outbound.APIFormat(), raw); err != nil {
 		return nil, err
@@ -422,7 +476,21 @@ func sendConverted(ctx context.Context, format llm.APIFormat, raw *httpclient.Re
 		return partial, err
 	}
 	if !streaming {
-		return &upstreamResponse{body: slices.Clone(result.Response.Body), usage: middleware.usage}, nil
+		chunks, err := collectStreamChunks(format, nil, false, result.EventStream)
+		if err != nil {
+			return &upstreamResponse{usage: middleware.usage}, err
+		}
+		body, meta, err := inbound.AggregateStreamChunks(ctx, chunks)
+		if err != nil {
+			return &upstreamResponse{usage: middleware.usage}, err
+		}
+		if len(body) == 0 {
+			return &upstreamResponse{usage: middleware.usage}, errors.New("empty aggregated response")
+		}
+		if middleware.usage == nil {
+			middleware.usage = meta.Usage
+		}
+		return &upstreamResponse{body: body, usage: middleware.usage}, nil
 	}
 
 	events := &clientErrorStream{source: result.EventStream, format: format}
