@@ -89,6 +89,7 @@ function MemberItem({
     const { Icon, className: iconClassName } = getModelIcon(member.name);
     const [confirmDelete, setConfirmDelete] = useState(false);
     const isDisabled = member.enabled === false;
+    const channelLabel = member.key_name ? `${member.channel_name} · ${member.key_name}` : member.channel_name;
 
     return (
         <div
@@ -141,23 +142,20 @@ function MemberItem({
                 </span>
 
                 <div className="flex min-w-0 flex-1 flex-col">
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <span className={cn(
-                                'w-fit max-w-full text-sm font-medium truncate leading-tight',
-                                isDisabled && 'text-muted-foreground'
-                            )}>
-                                {member.name}
-                            </span>
-                        </TooltipTrigger>
-                        <TooltipContent key={member.name} side="top" sideOffset={10} align="center">
-                            {member.name}
-                        </TooltipContent>
-                    </Tooltip>
                     <div className="flex min-w-0 items-center gap-1">
-                        <span className="min-w-0 flex-1 truncate text-[10px] leading-tight text-muted-foreground">
-                            {member.key_name ? `${member.channel_name} · ${member.key_name}` : member.channel_name}
-                        </span>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <span className={cn(
+                                    'min-w-0 flex-1 truncate text-sm font-medium leading-tight',
+                                    isDisabled && 'text-muted-foreground'
+                                )}>
+                                    {member.name}
+                                </span>
+                            </TooltipTrigger>
+                            <TooltipContent key={member.name} side="top" sideOffset={10} align="center">
+                                {member.name}
+                            </TooltipContent>
+                        </Tooltip>
                         {group && <MemberStatus group={group} itemId={member.item_id} now={now} active={isActive} activeClassName="p-1" showProbe={false} />}
                         {onProbe && member.item_id !== undefined && (
                             <ResultIconButton
@@ -186,6 +184,9 @@ function MemberItem({
                             />
                         )}
                     </div>
+                    <span className="truncate text-[10px] leading-tight text-muted-foreground" title={channelLabel}>
+                        {channelLabel}
+                    </span>
                 </div>
 
                 {!group && (

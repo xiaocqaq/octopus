@@ -125,12 +125,12 @@ export function MemberStatus({ group, itemId, now, active = false, activeClassNa
         }
     }
 
-    if (!isPinned && !active && score === 0 && !probe) return null;
+    if (!isPinned && !active && score === 0 && !(showProbe && probe)) return null;
 
     return (
         <span className="flex shrink-0 items-center gap-1">
             {isPinned && <PinnedMark label={t('pinned')} />}
-            {probe && <ProbeMark probe={probe} />}
+            {showProbe && probe && <ProbeMark probe={probe} />}
             <RankMark score={score} />
             {active && (
                 <span aria-hidden="true" className={cn('inline-flex shrink-0 text-primary', activeClassName)}>

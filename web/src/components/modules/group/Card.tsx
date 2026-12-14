@@ -519,7 +519,7 @@ export const GroupCard = memo(function GroupCard({ group, now }: { group: Group;
                     <div className="flex items-start gap-1.5">
                         <Tooltip>
                             <TooltipTrigger asChild>
-                                <h3 className="min-w-0 flex-1 text-lg font-bold whitespace-normal break-words">{group.name}</h3>
+                                <h3 className="min-w-0 flex-1 truncate text-lg font-bold">{group.name}</h3>
                             </TooltipTrigger>
                             <TooltipContent key={group.name} side="top" sideOffset={10} align="center">
                                 {group.name}
